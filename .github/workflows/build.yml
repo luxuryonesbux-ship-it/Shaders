@@ -1,0 +1,82 @@
+name: Build PCVRGraphics
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      LIBS_ZIP_URL: ${{ secrets.LIBS_ZIP_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # The game's Il2Cpp assemblies can't be redistributed publicly. Keep them in libs/ in a PRIVATE repo,
+      # or store a zip of them somewhere private and put its URL in the LIBS_ZIP_URL repository secret.
+      - name: Fetch reference assemblies (optional)
+        if: env.LIBS_ZIP_URL != ''
+        run: |
+          mkdir -p libs
+          curl -fsSL "$LIBS_ZIP_URL" -o libs.zip
+          unzip -o -q libs.zip -d libs
+
+      - name: Check reference assemblies
+        id: libs
+        run: |
+          MISSING=0
+          for f in MelonLoader 0Harmony Il2CppInterop.Runtime Il2CppInterop.Common Il2Cppmscorlib Il2CppSystem Il2CppSystem.Core \
+                   UnityEngine UnityEngine.CoreModule UnityEngine.XRModule UnityEngine.ParticleSystemModule UnityEngine.PhysicsModule \
+                   Unity.RenderPipelines.Core.Runtime Unity.RenderPipelines.Universal.Runtime Il2CppSLZ.Marrow BoneLib; do
+            if [ ! -f "libs/$f.dll" ]; then echo "Missing libs/$f.dll"; MISSING=1; fi
+          done
+          echo "present=$([ $MISSING = 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (Release)
+        if: steps.libs.outputs.present == 'true'
+        run: dotnet build PCVRGraphics.csproj -c Release -o out
+
+      # Public repo without game DLLs: package the committed, verified prebuilt DLL instead.
+      - name: Use prebuilt DLL
+        if: steps.libs.outputs.present != 'true'
+        run: |
+          echo "::notice::Reference assemblies not available - packaging prebuilt/PCVRGraphics.dll"
+          mkdir -p out && cp prebuilt/PCVRGraphics.dll out/PCVRGraphics.dll
+
+      - name: Verify DLL size
+        run: |
+          SIZE=$(stat -c%s out/PCVRGraphics.dll)
+          echo "PCVRGraphics.dll = $SIZE bytes"
+          if [ "$SIZE" -gt 20971520 ]; then echo "::error::DLL exceeds the 20 MB hard limit"; exit 1; fi
+          if [ "$SIZE" -gt 512000 ]; then echo "::warning::DLL is over the 500 KB target"; fi
+
+      - name: Package zip
+        run: |
+          mkdir -p dist/pkg/Mods
+          cp out/PCVRGraphics.dll dist/pkg/Mods/PCVRGraphics.dll
+          cp manifest.json dist/pkg/manifest.json
+          (cd dist/pkg && zip -r ../PCVRGraphics.zip .)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCVRGraphics
+          path: dist/pkg/
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/PCVRGraphics.zip

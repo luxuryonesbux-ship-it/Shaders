@@ -1,0 +1,7 @@
+{
+  "name": "PCVRGraphics",
+  "version_number": "1.0.0",
+  "website_url": "",
+  "description": "PCVR Graphics Overhaul for BONELAB Quest 2: URP clarity, bloom, ACES, color grading, crisp shadows, fog, light cones, reflections and texture/LOD upgrades. Off by default - enable in BoneMenu. Requires BoneLib.",
+  "dependencies": []
+}
